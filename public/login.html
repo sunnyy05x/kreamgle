@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Sign in with your KREA University Google account to join Kreamegle video chat.">
+  <title>Sign In — Kreamegle</title>
+  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎥</text></svg>">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    .google-btn-wrapper {
+      display: flex;
+      justify-content: center;
+      margin: 24px 0 16px;
+      min-height: 44px;
+    }
+    .divider {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin: 20px 0;
+      color: rgba(255,255,255,0.3);
+      font-size: 0.8rem;
+    }
+    .divider::before, .divider::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: rgba(255,255,255,0.1);
+    }
+    .login-error {
+      background: rgba(255, 71, 87, 0.15);
+      border: 1px solid rgba(255, 71, 87, 0.3);
+      border-radius: 12px;
+      padding: 14px 18px;
+      color: #ff6b7a;
+      font-size: 0.85rem;
+      margin-top: 16px;
+      display: none;
+      text-align: center;
+      animation: fadeIn 0.3s ease;
+    }
+    .login-error.show {
+      display: block;
+    }
+    .login-success {
+      text-align: center;
+    }
+    .login-success .checkmark {
+      font-size: 4rem;
+      margin-bottom: 12px;
+      animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+    .login-success .user-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      justify-content: center;
+      margin-top: 20px;
+      padding: 12px 20px;
+      background: rgba(255,255,255,0.05);
+      border-radius: 12px;
+    }
+    .login-success .user-avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 2px solid var(--accent-cyan);
+    }
+    .login-success .user-email {
+      color: var(--accent-cyan);
+      font-size: 0.85rem;
+    }
+    .krea-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(0, 245, 212, 0.1);
+      border: 1px solid rgba(0, 245, 212, 0.2);
+      border-radius: 20px;
+      padding: 6px 14px;
+      font-size: 0.75rem;
+      color: var(--accent-cyan);
+      margin-bottom: 24px;
+    }
+    .krea-badge::before {
+      content: '🏫';
+    }
+    @keyframes popIn {
+      0% { transform: scale(0); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-orbs">
+    <div class="orb"></div>
+    <div class="orb"></div>
+    <div class="orb"></div>
+  </div>
+
+  <div class="page-wrapper">
+    <nav class="navbar">
+      <a href="/" class="navbar-brand">Kreamegle</a>
+      <div class="navbar-links">
+        <a href="/" class="btn btn-outline btn-small">← Back</a>
+      </div>
+    </nav>
+
+    <div class="page-center">
+      <div class="glass-card login-card">
+        <!-- Sign In View -->
+        <div id="signInView">
+          <h2>Welcome, KREA student! 👋</h2>
+          <p class="subtitle">Sign in with your university Google account</p>
+
+          <div class="krea-badge">KREA University Exclusive</div>
+
+          <div class="google-btn-wrapper" id="googleBtnContainer"></div>
+
+          <div class="divider">or</div>
+
+          <p class="text-muted" style="font-size: 0.8rem; text-align: center;">
+            Only <strong style="color: var(--accent-cyan);">@krea.ac.in</strong> Google accounts are accepted
+          </p>
+
+          <div class="login-error" id="loginError"></div>
+        </div>
+
+        <!-- Success View -->
+        <div id="successView" style="display: none;">
+          <div class="login-success">
+            <div class="checkmark">✅</div>
+            <h2>Verified!</h2>
+            <p class="subtitle">Redirecting to video chat...</p>
+            <div id="userInfo" class="user-info" style="display: none;">
+              <img id="userAvatar" class="user-avatar" src="" alt="avatar">
+              <div>
+                <div id="userName" style="font-weight: 600;"></div>
+                <div id="userEmail" class="user-email"></div>
+              </div>
+            </div>
+            <div class="spinner-small mt-16" style="border-top-color: var(--accent-cyan);"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Check if already authenticated
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/status');
+        const data = await res.json();
+        if (data.authenticated) {
+          window.location.href = '/chat';
+        }
+      } catch (e) {}
+    })();
+
+    function showError(msg) {
+      const el = document.getElementById('loginError');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 5000);
+    }
+
+    // Google Sign-In callback
+    async function handleGoogleCredential(response) {
+      try {
+        const res = await fetch('/api/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential: response.credential }),
+        });
+        const data = await res.json();
+
+        if (res.ok) {
+          // Show success
+          document.getElementById('signInView').style.display = 'none';
+          document.getElementById('successView').style.display = 'block';
+
+          if (data.name) {
+            document.getElementById('userName').textContent = data.name;
+            document.getElementById('userEmail').textContent = data.email;
+            document.getElementById('userInfo').style.display = 'flex';
+            // Try to get avatar from Google token payload
+            try {
+              const payload = JSON.parse(atob(response.credential.split('.')[1]));
+              if (payload.picture) {
+                document.getElementById('userAvatar').src = payload.picture;
+              }
+            } catch (e) {}
+          }
+
+          setTimeout(() => {
+            window.location.href = '/chat';
+          }, 1500);
+        } else {
+          showError(data.error || 'Authentication failed');
+        }
+      } catch (err) {
+        showError('Network error. Please try again.');
+      }
+    }
+
+    // Initialize Google Sign-In
+    window.addEventListener('load', () => {
+      if (typeof google !== 'undefined') {
+        google.accounts.id.initialize({
+          client_id: '386292949358-das6jhqmkadur6ugurai8mfilr9efuid.apps.googleusercontent.com',
+          callback: handleGoogleCredential,
+          auto_select: false,
+        });
+
+        google.accounts.id.renderButton(
+          document.getElementById('googleBtnContainer'),
+          {
+            theme: 'filled_black',
+            size: 'large',
+            shape: 'pill',
+            text: 'signin_with',
+            width: 300,
+          }
+        );
+      }
+    });
+  </script>
+</body>
+</html>

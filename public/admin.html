@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Panel — Kreamegle</title>
+  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚙️</text></svg>">
+</head>
+<body>
+  <div class="bg-orbs">
+    <div class="orb"></div>
+    <div class="orb"></div>
+    <div class="orb"></div>
+  </div>
+
+  <div class="page-wrapper">
+    <nav class="navbar">
+      <a href="/" class="navbar-brand">Kreamegle</a>
+      <div class="navbar-links">
+        <span class="text-muted" style="font-size: 0.85rem;">Admin Panel</span>
+        <button class="btn btn-outline btn-small hidden" id="adminLogoutBtn" onclick="adminLogout()">Logout</button>
+      </div>
+    </nav>
+
+    <div class="page-center">
+      <!-- Login Form -->
+      <div class="glass-card login-card" id="adminLoginCard">
+        <h2>🔐 Admin Login</h2>
+        <p class="subtitle">Enter admin credentials to manage Kreamegle</p>
+        
+        <div class="input-group">
+          <label for="adminUser">Username</label>
+          <input type="text" id="adminUser" class="input-field" placeholder="admin" autocomplete="off">
+        </div>
+        
+        <div class="input-group">
+          <label for="adminPass">Password</label>
+          <input type="password" id="adminPass" class="input-field" placeholder="••••••••">
+        </div>
+        
+        <button class="btn btn-primary w-full" id="adminLoginBtn" onclick="adminLogin()">
+          Login
+        </button>
+      </div>
+
+      <!-- Admin Dashboard -->
+      <div class="admin-container hidden" id="adminDashboard">
+        <h1>⚙️ Control Panel</h1>
+        <p class="admin-subtitle">Manage Kreamegle service and monitor activity</p>
+
+        <div class="admin-grid">
+          <!-- Service Status -->
+          <div class="glass-card admin-card">
+            <h3>🟢 Service Status</h3>
+            <div class="toggle-container">
+              <div>
+                <p style="font-weight: 600;" id="serviceStateText">Service is OFF</p>
+                <p class="text-muted" style="font-size: 0.85rem;" id="serviceStateDesc">Toggle to activate video chat</p>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="serviceToggle" onchange="toggleService()">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Live Stats -->
+          <div class="glass-card admin-card">
+            <h3>📊 Live Statistics</h3>
+            <div class="stats-grid">
+              <div class="stat-card">
+                <span class="stat-value" id="statOnline">0</span>
+                <span class="stat-label">Online</span>
+              </div>
+              <div class="stat-card">
+                <span class="stat-value" id="statQueue">0</span>
+                <span class="stat-label">In Queue</span>
+              </div>
+              <div class="stat-card">
+                <span class="stat-value" id="statPaired">0</span>
+                <span class="stat-label">Chatting</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Quick Activation -->
+          <div class="glass-card admin-card">
+            <h3>⚡ Quick Activate</h3>
+            <p class="text-muted mb-16" style="font-size: 0.85rem;">Activate the service for a set duration</p>
+            <div class="quick-actions">
+              <button class="btn btn-outline btn-small" onclick="activateFor(15)">15 min</button>
+              <button class="btn btn-outline btn-small" onclick="activateFor(30)">30 min</button>
+              <button class="btn btn-outline btn-small" onclick="activateFor(60)">1 hour</button>
+              <button class="btn btn-outline btn-small" onclick="activateFor(120)">2 hours</button>
+              <button class="btn btn-outline btn-small" onclick="activateFor(180)">3 hours</button>
+              <button class="btn btn-outline btn-small" onclick="activateFor(360)">6 hours</button>
+            </div>
+            <div id="activeUntilMsg" class="mt-16 text-muted hidden" style="font-size: 0.85rem;"></div>
+          </div>
+
+          <!-- Schedule -->
+          <div class="glass-card admin-card">
+            <h3>📅 Schedule Activation</h3>
+            <p class="text-muted mb-16" style="font-size: 0.85rem;">Set a specific time window for the service</p>
+            <div class="schedule-row">
+              <div class="input-group">
+                <label for="activeFrom">From</label>
+                <input type="datetime-local" id="activeFrom" class="input-field">
+              </div>
+              <div class="input-group">
+                <label for="activeUntil">Until</label>
+                <input type="datetime-local" id="activeUntil" class="input-field">
+              </div>
+            </div>
+            <button class="btn btn-primary btn-small w-full" onclick="setSchedule()">
+              Set Schedule
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    let socket = null;
+    let refreshInterval = null;
+
+    // Enter key login
+    document.getElementById('adminPass').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') adminLogin();
+    });
+    document.getElementById('adminUser').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('adminPass').focus();
+    });
+
+    function showToast(message, type = 'info') {
+      const existing = document.querySelector('.toast');
+      if (existing) existing.remove();
+      const toast = document.createElement('div');
+      toast.className = `toast ${type}`;
+      toast.textContent = message;
+      document.body.appendChild(toast);
+      setTimeout(() => toast.remove(), 3000);
+    }
+
+    async function adminLogin() {
+      const username = document.getElementById('adminUser').value.trim();
+      const password = document.getElementById('adminPass').value;
+
+      if (!username || !password) {
+        showToast('Please enter credentials', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('adminLoginBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-small"></span> Logging in...';
+
+      try {
+        const res = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+
+        if (res.ok) {
+          document.getElementById('adminLoginCard').classList.add('hidden');
+          document.getElementById('adminDashboard').classList.remove('hidden');
+          document.getElementById('adminLogoutBtn').classList.remove('hidden');
+          showToast('Welcome, Admin!', 'success');
+          
+          // Connect socket for live stats
+          socket = io();
+          socket.on('stats', updateStats);
+          
+          loadConfig();
+          refreshInterval = setInterval(loadConfig, 10000);
+        } else {
+          showToast('Invalid credentials', 'error');
+        }
+      } catch (err) {
+        showToast('Connection error', 'error');
+      }
+
+      btn.disabled = false;
+      btn.innerHTML = 'Login';
+    }
+
+    async function loadConfig() {
+      try {
+        const res = await fetch('/api/admin/config');
+        if (res.status === 401) return;
+        const data = await res.json();
+
+        // Toggle
+        document.getElementById('serviceToggle').checked = !!data.is_active;
+        updateToggleUI(!!data.is_active);
+
+        // Stats
+        document.getElementById('statOnline').textContent = data.active_users || 0;
+        document.getElementById('statQueue').textContent = data.users_in_queue || 0;
+        document.getElementById('statPaired').textContent = data.active_pairs || 0;
+
+        // Schedule
+        if (data.active_from) {
+          document.getElementById('activeFrom').value = formatDatetimeLocal(data.active_from);
+        }
+        if (data.active_until) {
+          document.getElementById('activeUntil').value = formatDatetimeLocal(data.active_until);
+          const untilMsg = document.getElementById('activeUntilMsg');
+          untilMsg.classList.remove('hidden');
+          const until = new Date(data.active_until);
+          const diff = until - new Date();
+          if (diff > 0) {
+            const mins = Math.floor(diff / 60000);
+            const hrs = Math.floor(mins / 60);
+            const remMins = mins % 60;
+            untilMsg.innerHTML = `⏰ Service active until <strong style="color: var(--accent-cyan);">${until.toLocaleTimeString()}</strong> (${hrs > 0 ? hrs + 'h ' : ''}${remMins}m remaining)`;
+          } else {
+            untilMsg.innerHTML = '⏰ Service window has expired';
+          }
+        }
+      } catch (e) {}
+    }
+
+    function updateStats(data) {
+      document.getElementById('statOnline').textContent = data.online || 0;
+      document.getElementById('statQueue').textContent = data.inQueue || 0;
+      document.getElementById('statPaired').textContent = Math.floor(data.paired || 0);
+    }
+
+    function updateToggleUI(active) {
+      const text = document.getElementById('serviceStateText');
+      const desc = document.getElementById('serviceStateDesc');
+      if (active) {
+        text.textContent = 'Service is ON';
+        text.style.color = 'var(--accent-cyan)';
+        desc.textContent = 'Students can join video chat';
+      } else {
+        text.textContent = 'Service is OFF';
+        text.style.color = 'var(--accent-magenta)';
+        desc.textContent = 'Toggle to activate video chat';
+      }
+    }
+
+    async function toggleService() {
+      try {
+        const res = await fetch('/api/admin/toggle', { method: 'POST' });
+        const data = await res.json();
+        updateToggleUI(data.is_active);
+        showToast(data.is_active ? 'Service activated! 🟢' : 'Service deactivated 🔴', data.is_active ? 'success' : 'info');
+        loadConfig();
+      } catch (err) {
+        showToast('Error toggling service', 'error');
+      }
+    }
+
+    async function activateFor(minutes) {
+      try {
+        const res = await fetch('/api/admin/activate-now', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ duration_minutes: minutes }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Service activated for ${minutes} minutes! 🚀`, 'success');
+          document.getElementById('serviceToggle').checked = true;
+          updateToggleUI(true);
+          loadConfig();
+        }
+      } catch (err) {
+        showToast('Error activating service', 'error');
+      }
+    }
+
+    async function setSchedule() {
+      const from = document.getElementById('activeFrom').value;
+      const until = document.getElementById('activeUntil').value;
+
+      if (!from || !until) {
+        showToast('Please set both From and Until times', 'error');
+        return;
+      }
+
+      if (new Date(until) <= new Date(from)) {
+        showToast('Until time must be after From time', 'error');
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/admin/schedule', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            active_from: new Date(from).toISOString(),
+            active_until: new Date(until).toISOString(),
+          }),
+        });
+        if (res.ok) {
+          showToast('Schedule updated! ✅', 'success');
+          loadConfig();
+        }
+      } catch (err) {
+        showToast('Error setting schedule', 'error');
+      }
+    }
+
+    function formatDatetimeLocal(isoStr) {
+      if (!isoStr) return '';
+      const d = new Date(isoStr);
+      const pad = n => n.toString().padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    async function adminLogout() {
+      await fetch('/api/admin/logout', { method: 'POST' });
+      clearInterval(refreshInterval);
+      if (socket) socket.disconnect();
+      document.getElementById('adminLoginCard').classList.remove('hidden');
+      document.getElementById('adminDashboard').classList.add('hidden');
+      document.getElementById('adminLogoutBtn').classList.add('hidden');
+      showToast('Logged out', 'info');
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video Chat — Kreamegle</title>
+  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎥</text></svg>">
+</head>
+<body>
+  <div class="bg-orbs">
+    <div class="orb"></div>
+    <div class="orb"></div>
+    <div class="orb"></div>
+  </div>
+
+  <div class="page-wrapper">
+    <nav class="navbar">
+      <a href="/" class="navbar-brand">Kreamegle</a>
+      <div class="navbar-links">
+        <div id="serviceStatus" class="status-badge online">
+          <span class="status-dot"></span>
+          <span id="statusText">Live</span>
+        </div>
+        <span id="onlineStat" class="text-muted" style="font-size: 0.8rem; margin-left: 8px;">0 online</span>
+        <button class="btn btn-outline btn-small" id="logoutBtn" onclick="logout()">Logout</button>
+      </div>
+    </nav>
+
+    <div class="chat-layout">
+      <!-- Video Container -->
+      <div class="video-container">
+        <div class="video-wrapper">
+          <video id="remoteVideo" autoplay playsinline></video>
+        </div>
+
+        <div class="local-video-wrapper" id="localVideoWrapper">
+          <video id="localVideo" autoplay playsinline muted></video>
+        </div>
+
+        <!-- Matching Overlay -->
+        <div class="matching-overlay" id="matchingOverlay">
+          <div class="matching-spinner"></div>
+          <div class="matching-text" id="matchingText">Finding a stranger...</div>
+          <div class="matching-subtext" id="matchingSubtext">You'll be connected with a random KREA student</div>
+          <button class="btn btn-outline btn-small mt-24" id="cancelSearchBtn" onclick="cancelSearch()" style="display: none;">Cancel</button>
+        </div>
+
+        <!-- Service Offline Overlay -->
+        <div class="offline-overlay hidden" id="offlineOverlay">
+          <div class="offline-icon">🌙</div>
+          <h2>Service is Offline</h2>
+          <p>Kreamegle is currently not active. Check back later or wait for the admin to activate the service.</p>
+          <a href="/" class="btn btn-outline mt-24">← Back to Home</a>
+        </div>
+
+        <!-- Chat Controls -->
+        <div class="chat-controls" id="chatControls">
+          <button class="control-btn" id="toggleMicBtn" onclick="toggleMic()" title="Toggle Microphone">
+            🎤
+          </button>
+          <button class="control-btn" id="toggleCamBtn" onclick="toggleCam()" title="Toggle Camera">
+            📷
+          </button>
+          <button class="control-btn danger" id="disconnectBtn" onclick="disconnectChat()" title="End Chat">
+            ✖
+          </button>
+          <button class="control-btn next-btn" id="nextBtn" onclick="findNext()" title="Find next person">
+            Next →
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    // ─── State ─────────────────────────────────────────────────
+    let socket = null;
+    let localStream = null;
+    let peerConnection = null;
+    let currentEmail = '';
+    let micEnabled = true;
+    let camEnabled = true;
+    let isMatched = false;
+
+    const ICE_SERVERS = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun3.l.google.com:19302' },
+      ]
+    };
+
+    // ─── Init ──────────────────────────────────────────────────
+    (async function init() {
+      // Check auth
+      try {
+        const res = await fetch('/api/auth/status');
+        const data = await res.json();
+        if (!data.authenticated) {
+          window.location.href = '/login';
+          return;
+        }
+        currentEmail = data.email;
+      } catch (e) {
+        window.location.href = '/login';
+        return;
+      }
+
+      // Check service
+      try {
+        const res = await fetch('/api/service/status');
+        const data = await res.json();
+        if (!data.is_active) {
+          showOffline();
+          return;
+        }
+      } catch (e) {}
+
+      // Get media
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+          audio: true
+        });
+        document.getElementById('localVideo').srcObject = localStream;
+      } catch (err) {
+        console.error('Camera/mic error:', err);
+        showToast('Please allow camera and microphone access', 'error');
+        return;
+      }
+
+      // Connect socket
+      socket = io();
+      socket.emit('register', { email: currentEmail });
+      setupSocketListeners();
+
+      // Start finding
+      findPartner();
+    })();
+
+    // ─── Socket Listeners ──────────────────────────────────────
+    function setupSocketListeners() {
+      socket.on('waiting', () => {
+        showMatching('Looking for a stranger...', 'Hang tight, someone will join soon');
+        document.getElementById('cancelSearchBtn').style.display = '';
+      });
+
+      socket.on('matched', async (data) => {
+        isMatched = true;
+        hideMatching();
+        document.getElementById('cancelSearchBtn').style.display = 'none';
+        showToast('Connected! Say hi 👋', 'success');
+
+        // Create peer connection
+        createPeerConnection();
+
+        if (data.initiator) {
+          // Create and send offer
+          try {
+            const offer = await peerConnection.createOffer();
+            await peerConnection.setLocalDescription(offer);
+            socket.emit('offer', { sdp: peerConnection.localDescription });
+          } catch (err) {
+            console.error('Offer error:', err);
+          }
+        }
+      });
+
+      socket.on('offer', async (data) => {
+        if (!peerConnection) createPeerConnection();
+        try {
+          await peerConnection.setRemoteDescription(new RTCSessionDescription(data.sdp));
+          const answer = await peerConnection.createAnswer();
+          await peerConnection.setLocalDescription(answer);
+          socket.emit('answer', { sdp: peerConnection.localDescription });
+        } catch (err) {
+          console.error('Answer error:', err);
+        }
+      });
+
+      socket.on('answer', async (data) => {
+        try {
+          await peerConnection.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        } catch (err) {
+          console.error('Set remote desc error:', err);
+        }
+      });
+
+      socket.on('ice-candidate', async (data) => {
+        try {
+          if (peerConnection && data.candidate) {
+            await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+          }
+        } catch (err) {
+          console.error('ICE candidate error:', err);
+        }
+      });
+
+      socket.on('partner-disconnected', (data) => {
+        isMatched = false;
+        cleanupPeer();
+        showMatching('Partner left the chat', data.reason || 'Click "Next" to find someone new');
+        document.getElementById('cancelSearchBtn').style.display = 'none';
+      });
+
+      socket.on('find-next', () => {
+        findPartner();
+      });
+
+      socket.on('service-status', (data) => {
+        if (!data.active) {
+          showOffline();
+          cleanupPeer();
+        } else {
+          hideOffline();
+        }
+      });
+
+      socket.on('stats', (data) => {
+        document.getElementById('onlineStat').textContent = `${data.online || 0} online`;
+      });
+    }
+
+    // ─── WebRTC ────────────────────────────────────────────────
+    function createPeerConnection() {
+      cleanupPeer();
+
+      peerConnection = new RTCPeerConnection(ICE_SERVERS);
+
+      // Add local tracks
+      if (localStream) {
+        localStream.getTracks().forEach(track => {
+          peerConnection.addTrack(track, localStream);
+        });
+      }
+
+      // Handle remote stream
+      peerConnection.ontrack = (event) => {
+        const remoteVideo = document.getElementById('remoteVideo');
+        if (event.streams && event.streams[0]) {
+          remoteVideo.srcObject = event.streams[0];
+        }
+      };
+
+      // ICE candidates
+      peerConnection.onicecandidate = (event) => {
+        if (event.candidate && socket) {
+          socket.emit('ice-candidate', { candidate: event.candidate });
+        }
+      };
+
+      // Connection state
+      peerConnection.onconnectionstatechange = () => {
+        console.log('Connection state:', peerConnection.connectionState);
+        if (peerConnection.connectionState === 'disconnected' || 
+            peerConnection.connectionState === 'failed') {
+          isMatched = false;
+          cleanupPeer();
+          showMatching('Connection lost', 'Click "Next" to find someone new');
+        }
+      };
+
+      peerConnection.oniceconnectionstatechange = () => {
+        console.log('ICE state:', peerConnection.iceConnectionState);
+      };
+    }
+
+    function cleanupPeer() {
+      if (peerConnection) {
+        peerConnection.ontrack = null;
+        peerConnection.onicecandidate = null;
+        peerConnection.onconnectionstatechange = null;
+        peerConnection.oniceconnectionstatechange = null;
+        peerConnection.close();
+        peerConnection = null;
+      }
+      const remoteVideo = document.getElementById('remoteVideo');
+      remoteVideo.srcObject = null;
+    }
+
+    // ─── Controls ──────────────────────────────────────────────
+    function findPartner() {
+      isMatched = false;
+      cleanupPeer();
+      showMatching('Finding a stranger...', 'You\'ll be connected with a random KREA student');
+      if (socket) socket.emit('find-partner');
+    }
+
+    function findNext() {
+      if (socket) {
+        socket.emit('skip');
+        // skip event will trigger find-next from server, which calls findPartner
+        findPartner();
+      }
+    }
+
+    function disconnectChat() {
+      isMatched = false;
+      if (socket) socket.emit('leave-chat');
+      cleanupPeer();
+      showMatching('Disconnected', 'Click "Next" to find someone new');
+    }
+
+    function cancelSearch() {
+      if (socket) socket.emit('leave-chat');
+      showMatching('Search cancelled', 'Click "Next" when you\'re ready');
+      document.getElementById('cancelSearchBtn').style.display = 'none';
+    }
+
+    function toggleMic() {
+      if (!localStream) return;
+      micEnabled = !micEnabled;
+      localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
+      const btn = document.getElementById('toggleMicBtn');
+      btn.textContent = micEnabled ? '🎤' : '🔇';
+      btn.classList.toggle('active', micEnabled);
+    }
+
+    function toggleCam() {
+      if (!localStream) return;
+      camEnabled = !camEnabled;
+      localStream.getVideoTracks().forEach(t => t.enabled = camEnabled);
+      const btn = document.getElementById('toggleCamBtn');
+      btn.textContent = camEnabled ? '📷' : '📷';
+      btn.style.opacity = camEnabled ? '1' : '0.5';
+    }
+
+    // ─── UI Helpers ────────────────────────────────────────────
+    function showMatching(text, subtext) {
+      const overlay = document.getElementById('matchingOverlay');
+      overlay.classList.remove('hidden');
+      document.getElementById('matchingText').textContent = text;
+      document.getElementById('matchingSubtext').textContent = subtext;
+    }
+
+    function hideMatching() {
+      document.getElementById('matchingOverlay').classList.add('hidden');
+    }
+
+    function showOffline() {
+      document.getElementById('offlineOverlay').classList.remove('hidden');
+      const badge = document.getElementById('serviceStatus');
+      badge.className = 'status-badge offline';
+      document.getElementById('statusText').textContent = 'Offline';
+    }
+
+    function hideOffline() {
+      document.getElementById('offlineOverlay').classList.add('hidden');
+      const badge = document.getElementById('serviceStatus');
+      badge.className = 'status-badge online';
+      document.getElementById('statusText').textContent = 'Live';
+    }
+
+    function showToast(message, type = 'info') {
+      const existing = document.querySelector('.toast');
+      if (existing) existing.remove();
+      const toast = document.createElement('div');
+      toast.className = `toast ${type}`;
+      toast.textContent = message;
+      document.body.appendChild(toast);
+      setTimeout(() => toast.remove(), 3000);
+    }
+
+    async function logout() {
+      if (localStream) {
+        localStream.getTracks().forEach(t => t.stop());
+      }
+      cleanupPeer();
+      if (socket) socket.disconnect();
+      await fetch('/api/logout', { method: 'POST' });
+      window.location.href = '/';
+    }
+
+    // Cleanup on page unload
+    window.addEventListener('beforeunload', () => {
+      if (localStream) localStream.getTracks().forEach(t => t.stop());
+      cleanupPeer();
+      if (socket) socket.disconnect();
+    });
+
+    // Make local video draggable
+    (function makeDraggable() {
+      const wrapper = document.getElementById('localVideoWrapper');
+      let isDragging = false, offsetX, offsetY;
+      
+      wrapper.addEventListener('mousedown', (e) => {
+        isDragging = true;
+        offsetX = e.clientX - wrapper.getBoundingClientRect().left;
+        offsetY = e.clientY - wrapper.getBoundingClientRect().top;
+        wrapper.style.cursor = 'grabbing';
+      });
+      
+      document.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        wrapper.style.right = 'auto';
+        wrapper.style.bottom = 'auto';
+        wrapper.style.left = (e.clientX - offsetX) + 'px';
+        wrapper.style.top = (e.clientY - offsetY) + 'px';
+      });
+      
+      document.addEventListener('mouseup', () => {
+        isDragging = false;
+        wrapper.style.cursor = 'grab';
+      });
+    })();
+  </script>
+</body>
+</html>

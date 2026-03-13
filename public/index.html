@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Kreamegle - Anonymous video chat exclusively for KREA University students. Connect randomly with fellow students.">
+  <title>Kreamegle — KREA University Video Chat</title>
+  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎥</text></svg>">
+</head>
+<body>
+  <div class="bg-orbs">
+    <div class="orb"></div>
+    <div class="orb"></div>
+    <div class="orb"></div>
+  </div>
+
+  <div class="page-wrapper">
+    <nav class="navbar">
+      <a href="/" class="navbar-brand">Kreamegle</a>
+      <div class="navbar-links">
+        <div id="serviceStatus" class="status-badge offline">
+          <span class="status-dot"></span>
+          <span id="statusText">Offline</span>
+        </div>
+      </div>
+    </nav>
+
+    <div class="page-center">
+      <div class="hero">
+        <span class="hero-icon">🎥</span>
+        <h1 class="brand-title">Kreamegle</h1>
+        <p class="brand-subtitle">KREA University Exclusive</p>
+        <p class="hero-description">
+          Meet fellow KREA students through random, anonymous video chats. 
+          Verify with your <strong style="color: var(--accent-cyan);">@krea.ac.in</strong> email 
+          and start connecting with your campus community.
+        </p>
+        <a href="/login" class="btn btn-primary" id="enterBtn">
+          🎥 Enter Video Chat
+        </a>
+        <div class="hero-stats mt-32">
+          <div class="hero-stat">
+            <span class="stat-value" id="onlineCount">0</span>
+            <span class="stat-label">Online Now</span>
+          </div>
+          <div class="hero-stat">
+            <span class="stat-value" id="chattingCount">0</span>
+            <span class="stat-label">Chatting</span>
+          </div>
+          <div class="hero-stat">
+            <span class="stat-value" id="queueCount">0</span>
+            <span class="stat-label">Waiting</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+
+    // Check service status
+    async function checkStatus() {
+      try {
+        const res = await fetch('/api/service/status');
+        const data = await res.json();
+        const badge = document.getElementById('serviceStatus');
+        const text = document.getElementById('statusText');
+        if (data.is_active) {
+          badge.className = 'status-badge online';
+          text.textContent = 'Live';
+        } else {
+          badge.className = 'status-badge offline';
+          text.textContent = 'Offline';
+        }
+      } catch (e) {}
+    }
+
+    // Check auth — if already verified, go to chat
+    async function checkAuth() {
+      try {
+        const res = await fetch('/api/auth/status');
+        const data = await res.json();
+        if (data.authenticated) {
+          document.getElementById('enterBtn').href = '/chat';
+          document.getElementById('enterBtn').textContent = '🎥 Continue to Chat';
+        }
+      } catch (e) {}
+    }
+
+    // Live stats
+    socket.on('stats', (data) => {
+      document.getElementById('onlineCount').textContent = data.online || 0;
+      document.getElementById('chattingCount').textContent = Math.floor(data.paired || 0);
+      document.getElementById('queueCount').textContent = data.inQueue || 0;
+    });
+
+    socket.on('service-status', (data) => {
+      checkStatus();
+    });
+
+    checkStatus();
+    checkAuth();
+    setInterval(checkStatus, 15000);
+  </script>
+</body>
+</html>
